@@ -27,8 +27,16 @@ final class AppStore: ObservableObject {
     @Published var enableDeepThinking: Bool = false
     @Published var enableWebSearch: Bool = false
     
+    @Published var tavilyApiKey: String = "" {
+        didSet {
+            UserDefaults.standard.set(tavilyApiKey, forKey: "app.tavilyApiKey")
+        }
+    }
+    
     @Published var errorMessage: String?
     @Published var showError: Bool = false
+    
+    @Published var isSearching: Bool = false
     
     private var streamTask: Task<Void, Never>?
     private let storage = StorageManager.shared
@@ -37,6 +45,7 @@ final class AppStore: ObservableObject {
     
     private init() {
         loadData()
+        loadTavilyApiKey()
     }
     
     // MARK: - Data Management
@@ -71,6 +80,12 @@ final class AppStore: ObservableObject {
         
         if let currentConversation = currentConversation {
             storage.saveLastConversationId(currentConversation.id)
+        }
+    }
+    
+    private func loadTavilyApiKey() {
+        if let savedKey = UserDefaults.standard.string(forKey: "app.tavilyApiKey") {
+            tavilyApiKey = savedKey
         }
     }
     
@@ -175,6 +190,12 @@ final class AppStore: ObservableObject {
             return
         }
         
+        // 如果启用联网搜索，检查 Tavily API Key
+        if enableWebSearch && tavilyApiKey.isEmpty {
+            showErrorMessage("请先设置 Tavily API Key")
+            return
+        }
+        
         // 取消之前的请求
         cancelStreaming()
         
@@ -205,11 +226,36 @@ final class AppStore: ObservableObject {
         currentContent = ""
         isStreaming = true
         
-        // 发起流式请求
+        // 发起请求
         streamTask = Task {
+            var searchContext: String? = nil
+            
+            // 如果启用联网搜索，先执行搜索
+            if enableWebSearch {
+                await MainActor.run {
+                    isSearching = true
+                }
+                
+                searchContext = await SearchService.shared.search(
+                    query: text,
+                    apiKey: tavilyApiKey
+                )
+                
+                await MainActor.run {
+                    isSearching = false
+                }
+                
+                // 如果搜索失败，可以选择继续或提示用户
+                if searchContext?.isEmpty ?? true {
+                    print("⚠️ Web search returned no results, continuing without search context")
+                }
+            }
+            
+            // 发起流式聊天请求
             await ChatService.shared.streamChat(
                 provider: provider,
                 messages: conversation.messages,
+                searchContext: searchContext,
                 onReasoningContent: { [weak self] chunk in
                     guard let self = self else { return }
                     Task { @MainActor in
@@ -238,6 +284,7 @@ final class AppStore: ObservableObject {
                     guard let self = self else { return }
                     Task { @MainActor in
                         self.isStreaming = false
+                        self.isSearching = false
                         
                         let errorMessage = ChatMessage(
                             role: "assistant",
@@ -260,6 +307,7 @@ final class AppStore: ObservableObject {
                     guard let self = self else { return }
                     Task { @MainActor in
                         self.isStreaming = false
+                        self.isSearching = false
                         
                         if !self.currentContent.isEmpty {
                             let assistantMessage = ChatMessage(
@@ -288,6 +336,7 @@ final class AppStore: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         isStreaming = false
+        isSearching = false
         streamingMessage = nil
         currentReasoningContent = ""
         currentContent = ""
@@ -319,7 +368,9 @@ final class AppStore: ObservableObject {
     func clearAllData() {
         conversations.removeAll()
         currentConversation = nil
+        tavilyApiKey = ""
         storage.clearAllData()
+        UserDefaults.standard.removeObject(forKey: "app.tavilyApiKey")
     }
     
     // MARK: - Test Provider Connection
