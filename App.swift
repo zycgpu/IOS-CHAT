@@ -8,7 +8,7 @@ struct ApiChatIOSApp: App {
         WindowGroup {
             ChatView()
                 .environmentObject(store)
-                .preferredColorScheme(.dark) // 强制深色模式，好看！
+                .preferredColorScheme(.dark)
         }
     }
 }
