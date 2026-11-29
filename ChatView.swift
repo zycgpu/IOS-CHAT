@@ -1,23 +1,14 @@
-//
-//  ChatView.swift
-//  AI Chat Client
-//
-//  Created by Kiro
-//
-
 import SwiftUI
 
 struct ChatView: View {
-    @StateObject private var store = AppStore.shared
+    @EnvironmentObject var store: AppStore
     @State private var inputText: String = ""
     @State private var expandedReasoningIds: Set<UUID> = []
-    @FocusState private var isInputFocused: Bool
+    @State private var showSettings = false // 控制设置面板弹出
     
     var body: some View {
         ZStack {
-            // 背景
-            Color.black
-                .ignoresSafeArea()
+            Color.black.ignoresSafeArea()
             
             VStack(spacing: 0) {
                 // 顶部导航栏
@@ -26,146 +17,93 @@ struct ChatView: View {
                 // 消息列表
                 messageListView
                 
-                // 底部输入框
-                inputView
+                // 🎯 真正的高级输入栏！把 InputBar 用起来
+                InputBar(
+                    text: $inputText,
+                    enableDeepThinking: $store.enableDeepThinking,
+                    enableWebSearch: $store.enableWebSearch,
+                    isStreaming: store.isStreaming,
+                    onSend: {
+                        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !text.isEmpty else { return }
+                        store.send(text: text)
+                        inputText = ""
+                    },
+                    onStop: {
+                        store.cancelStreaming()
+                    }
+                )
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showSettings) {
+            SettingsView() // 弹出设置界面
+        }
     }
     
-    // MARK: - Header View
-    
+    // MARK: - Header
     private var headerView: some View {
         HStack {
-            Text(store.currentConversation?.title ?? "新对话")
+            Button(action: { store.createNewConversation() }) {
+                Image(systemName: "square.and.pencil")
+                    .font(.title3)
+                    .foregroundColor(.white)
+            }
+            
+            Spacer()
+            
+            Text(store.activeProvider?.model ?? "未配置模型")
                 .font(.headline)
                 .foregroundColor(.white)
             
             Spacer()
             
-            if store.isStreaming {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .scaleEffect(0.8)
-                    
-                    Text("思考中...")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
+            // 🎯 这就是你之前找不到的设置按钮！
+            Button(action: { showSettings = true }) {
+                Image(systemName: "gearshape")
+                    .font(.title3)
+                    .foregroundColor(.white)
             }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background(
-            .ultraThinMaterial,
-            in: Rectangle()
-        )
+        .background(.ultraThinMaterial)
     }
     
-    // MARK: - Message List View
-    
+    // MARK: - Message List
     private var messageListView: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 16) {
-                    // 历史消息
                     if let conversation = store.currentConversation {
                         ForEach(conversation.messages) { message in
                             MessageBubble(
                                 message: message,
                                 isExpanded: expandedReasoningIds.contains(message.id),
                                 onToggleReasoning: {
-                                    toggleReasoning(for: message.id)
+                                    if expandedReasoningIds.contains(message.id) {
+                                        expandedReasoningIds.remove(message.id)
+                                    } else {
+                                        expandedReasoningIds.insert(message.id)
+                                    }
                                 }
-                            )
-                            .id(message.id)
+                            ).id(message.id)
                         }
                     }
                     
-                    // 流式消息
-                    if store.isStreaming, let streamingMessage = store.streamingMessage {
+                    if store.isStreaming {
                         StreamingMessageBubble(
                             reasoningContent: store.currentReasoningContent,
                             content: store.currentContent,
                             isExpanded: true
-                        )
-                        .id("streaming")
+                        ).id("streaming")
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 20)
+                .padding(16)
             }
             .onChange(of: store.currentConversation?.messages.count) { _ in
                 scrollToBottom(proxy: proxy)
             }
-            .onChange(of: store.currentContent) { _ in
-                scrollToBottom(proxy: proxy)
-            }
-        }
-    }
-    
-    // MARK: - Input View
-    
-    private var inputView: some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            // 文本输入框
-            TextField("发送消息...", text: $inputText, axis: .vertical)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 24)
-                        .fill(Color(uiColor: .systemGray6))
-                )
-                .foregroundColor(.white)
-                .focused($isInputFocused)
-                .lineLimit(1...6)
-                .onSubmit {
-                    sendMessage()
-                }
-            
-            // 发送按钮
-            Button(action: sendMessage) {
-                Image(systemName: store.isStreaming ? "stop.circle.fill" : "arrow.up.circle.fill")
-                    .font(.system(size: 32))
-                    .foregroundColor(canSend ? .blue : .gray)
-            }
-            .disabled(!canSend && !store.isStreaming)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(
-            .ultraThinMaterial,
-            in: Rectangle()
-        )
-    }
-    
-    // MARK: - Computed Properties
-    
-    private var canSend: Bool {
-        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-    
-    // MARK: - Actions
-    
-    private func sendMessage() {
-        if store.isStreaming {
-            store.cancelStreaming()
-        } else {
-            let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return }
-            
-            store.send(text: text)
-            inputText = ""
-            isInputFocused = false
-        }
-    }
-    
-    private func toggleReasoning(for messageId: UUID) {
-        if expandedReasoningIds.contains(messageId) {
-            expandedReasoningIds.remove(messageId)
-        } else {
-            expandedReasoningIds.insert(messageId)
         }
     }
     
@@ -174,16 +112,15 @@ struct ChatView: View {
             withAnimation {
                 if store.isStreaming {
                     proxy.scrollTo("streaming", anchor: .bottom)
-                } else if let lastMessage = store.currentConversation?.messages.last {
-                    proxy.scrollTo(lastMessage.id, anchor: .bottom)
+                } else if let last = store.currentConversation?.messages.last {
+                    proxy.scrollTo(last.id, anchor: .bottom)
                 }
             }
         }
     }
 }
 
-// MARK: - Message Bubble
-
+// MARK: - 气泡组件（不用动，直接用你 AI 之前写的）
 struct MessageBubble: View {
     let message: ChatMessage
     let isExpanded: Bool
@@ -191,161 +128,65 @@ struct MessageBubble: View {
     
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            if message.role == "user" {
-                Spacer(minLength: 60)
-            }
-            
+            if message.role == "user" { Spacer(minLength: 60) }
             VStack(alignment: message.role == "user" ? .trailing : .leading, spacing: 8) {
-                // Reasoning 折叠面板
                 if let reasoning = message.reasoningContent, !reasoning.isEmpty {
-                    ReasoningPanel(
-                        content: reasoning,
-                        isExpanded: isExpanded,
-                        onToggle: onToggleReasoning
-                    )
+                    ReasoningPanel(content: reasoning, isExpanded: isExpanded, onToggle: onToggleReasoning)
                 }
+                Text(message.content)
+                    .font(.body)
+                    .foregroundColor(message.isError ? .red : .white)
+                    .padding(12)
+                    .background(message.role == "user" ? Color.blue : Color(uiColor: .systemGray5))
+                    .cornerRadius(16)
                 
-                // 主消息气泡
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(message.content)
-                        .font(.body)
-                        .foregroundColor(message.isError ? .red : .white)
-                        .textSelection(.enabled)
-                    
-                    // Token 统计
-                    if let promptTokens = message.promptTokens,
-                       let completionTokens = message.completionTokens {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.down.circle")
-                                .font(.system(size: 9))
-                            Text("\(promptTokens)")
-                            
-                            Image(systemName: "arrow.up.circle")
-                                .font(.system(size: 9))
-                            Text("\(completionTokens)")
-                            
-                            Text("·")
-                            Text("总计 \(promptTokens + completionTokens)")
-                        }
-                        .font(.system(size: 9))
-                        .foregroundColor(.secondary)
-                    }
+                if let p = message.promptTokens, let c = message.completionTokens {
+                    Text("↑\(p) ↓\(c)")
+                        .font(.system(size: 9)).foregroundColor(.secondary)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 20)
-                        .fill(message.role == "user" ? Color.blue : Color(uiColor: .systemGray5))
-                )
             }
-            
-            if message.role == "assistant" {
-                Spacer(minLength: 60)
-            }
+            if message.role == "assistant" { Spacer(minLength: 60) }
         }
     }
 }
-
-// MARK: - Streaming Message Bubble
 
 struct StreamingMessageBubble: View {
     let reasoningContent: String
     let content: String
     let isExpanded: Bool
-    
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 8) {
-                // Reasoning 面板（流式）
                 if !reasoningContent.isEmpty {
-                    ReasoningPanel(
-                        content: reasoningContent,
-                        isExpanded: true,
-                        isStreaming: true,
-                        onToggle: {}
-                    )
+                    ReasoningPanel(content: reasoningContent, isExpanded: true, isStreaming: true, onToggle: {})
                 }
-                
-                // 主消息气泡
-                HStack(alignment: .bottom, spacing: 8) {
-                    Text(content.isEmpty ? " " : content)
-                        .font(.body)
-                        .foregroundColor(.white)
-                    
-                    // 闪烁光标
-                    if !content.isEmpty {
-                        Rectangle()
-                            .fill(Color.white)
-                            .frame(width: 2, height: 16)
-                            .opacity(0.8)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(
-                    RoundedRectangle(cornerRadius: 20)
-                        .fill(Color(uiColor: .systemGray5))
-                )
+                Text(content.isEmpty ? "..." : content)
+                    .foregroundColor(.white).padding(12)
+                    .background(Color(uiColor: .systemGray5)).cornerRadius(16)
             }
-            
             Spacer(minLength: 60)
         }
     }
 }
-
-// MARK: - Reasoning Panel
 
 struct ReasoningPanel: View {
     let content: String
     let isExpanded: Bool
     var isStreaming: Bool = false
     let onToggle: () -> Void
-    
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading) {
             Button(action: onToggle) {
-                HStack(spacing: 8) {
-                    Image(systemName: "brain")
-                        .font(.system(size: 12))
-                    
-                    Text("思考过程")
-                        .font(.caption.bold())
-                    
-                    Spacer()
-                    
-                    if !isStreaming {
-                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 10))
-                    }
-                }
-                .foregroundColor(.purple)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-            }
-            .disabled(isStreaming)
-            
+                HStack {
+                    Image(systemName: "brain").font(.system(size: 12))
+                    Text("思考过程").font(.caption.bold())
+                    if !isStreaming { Image(systemName: isExpanded ? "chevron.up" : "chevron.down").font(.system(size: 10)) }
+                }.foregroundColor(.purple).padding(8)
+            }.disabled(isStreaming)
             if isExpanded {
-                Text(content)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .textSelection(.enabled)
+                Text(content).font(.caption).foregroundColor(.secondary).padding(8)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color.purple.opacity(0.1))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color.purple.opacity(0.3), lineWidth: 1)
-                )
-        )
+        .background(Color.purple.opacity(0.1)).cornerRadius(12)
     }
-}
-
-// MARK: - Preview
-
-#Preview {
-    ChatView()
 }
