@@ -1,0 +1,23 @@
+name: ApiChatIOS
+options:
+  bundleIdPrefix: com.apichat
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  ApiChatIOS:
+    type: application
+    platform: iOS
+    sources:
+      - App.swift
+      - Models.swift
+      - AppStore.swift
+      - ChatService.swift
+      - SearchService.swift
+      - ChatView.swift
+      - SettingsView.swift
+      - InputBar.swift
+      - ReasoningSelector.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
