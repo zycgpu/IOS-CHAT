@@ -43,7 +43,7 @@ final class AppStore: ObservableObject {
     
     // MARK: - Initialization
     
-    private init() {
+     init() {
         loadData()
         loadTavilyApiKey()
     }
