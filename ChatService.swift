@@ -18,6 +18,7 @@ final class ChatService {
     func streamChat(
         provider: Provider,
         messages: [ChatMessage],
+        searchContext: String? = nil,
         onReasoningContent: @escaping (String) -> Void,
         onContent: @escaping (String) -> Void,
         onUsage: @escaping (Int, Int) -> Void,
@@ -40,12 +41,36 @@ final class ChatService {
         request.setValue("Bearer \(provider.apiKey)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 60
         
+        // 构建消息数组
+        var apiMessages: [[String: String]] = []
+        
+        // 如果有搜索上下文，添加 system 消息
+        if let context = searchContext, !context.isEmpty {
+            let systemMessage = """
+            以下是与用户问题相关的最新搜索结果，请严格基于这些信息回答：
+            
+            \(context)
+            
+            请根据以上搜索结果回答用户的问题。如果搜索结果中没有相关信息，请明确说明。
+            """
+            
+            apiMessages.append([
+                "role": "system",
+                "content": systemMessage
+            ])
+        }
+        
+        // 添加历史消息
+        for message in messages {
+            apiMessages.append([
+                "role": message.role,
+                "content": message.content
+            ])
+        }
+        
         let requestBody: [String: Any] = [
             "model": provider.model,
-            "messages": messages.map { [
-                "role": $0.role,
-                "content": $0.content
-            ]},
+            "messages": apiMessages,
             "temperature": provider.temperature,
             "stream": true,
             "stream_options": [
